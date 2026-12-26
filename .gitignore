@@ -1,0 +1,18 @@
+# Fichiers générés par Java et Maven
+target/
+out/
+*.class
+
+# Configuration locale
+.vscode/
+.idea/
+
+# Données locales
+data/
+*.log
+
+# Informations confidentielles
+.env
+.env.*
+*.dump
+*.backup
