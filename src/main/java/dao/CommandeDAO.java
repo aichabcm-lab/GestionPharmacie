@@ -1,285 +1,279 @@
 package dao;
 
-import database.ConnexionDB;
+import database.HibernateUtil;
+
+import entity.CommandeEntity;
+import entity.LigneCommandeEntity;
+import entity.FournisseurEntity;
+import entity.MedicamentEntity;
+
 import model.Commande;
 import model.LigneCommande;
-import model.Fournisseur;
-import model.Medicament;
 import enums.StatutCommande;
-import enums.FormeMedicament;
 
-import java.sql.*;
-import java.time.LocalDate;
-import java.util.ArrayList;
+import org.hibernate.Session;
+import org.hibernate.Transaction;
+import org.hibernate.LockMode;
+
+import java.math.BigDecimal;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
-import java.util.Map;
-import java.util.LinkedHashMap;
+import java.util.function.Function;
 
 public class CommandeDAO {
 
+    // ==========================
     // 1. AJOUTER UNE COMMANDE
+    // ==========================
 
-    public void ajouter(Commande commande) throws SQLException {
-
-        String sql = """
-                INSERT INTO commandes
-                (id, fournisseur_id, date_commande, statut)
-                VALUES (?, ?, ?, ?)
-                """;
-
-        try (Connection conn = ConnexionDB.getConnection()) {
-
-            conn.setAutoCommit(false);
-
-            try {
-                try (PreparedStatement ps = conn.prepareStatement(sql)) {
-
-                    ps.setInt(1, commande.getId());
-                    ps.setInt(2, commande.getFournisseur().id());
-                    ps.setObject(3, commande.getDateCommande());
-                    ps.setString(4, commande.getStatut().name());
-
-                    ps.executeUpdate();
-                }
-
-                ajouterLignes(conn, commande);
-
-                conn.commit();
-
-            } catch (SQLException | RuntimeException e) {
-                conn.rollback();
-                throw e;
-            }
-        }
-    }
-
-    // AJOUTER LES LIGNES DE COMMANDE
-
-    private void ajouterLignes(Connection conn, Commande commande)
+    public void ajouter(Commande commande)
             throws SQLException {
 
-        String sql = """
-                INSERT INTO lignes_commande
-                (commande_id, medicament_id, quantite, prix_achat)
-                VALUES (?, ?, ?, ?)
-                """;
+        executer(session -> {
 
-        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            FournisseurEntity fournisseur =
+                    rechercherFournisseur(session, commande);
 
-            for (LigneCommande ligne : commande.getLignesCommande()) {
+            CommandeEntity entity =
+                    new CommandeEntity(commande, fournisseur);
 
-                ps.setInt(1, commande.getId());
-                ps.setInt(2, ligne.medicament().getId());
-                ps.setInt(3, ligne.quantite());
-                ps.setDouble(4, ligne.prixAchat());
+            ajouterLignes(session, entity, commande);
 
-                ps.addBatch();
+            session.persist(entity);
+
+            return null;
+        });
+    }
+
+    // ==========================
+    // AJOUTER LES LIGNES
+    // ==========================
+
+    private void ajouterLignes(
+            Session session,
+            CommandeEntity entity,
+            Commande commande) {
+
+        for (LigneCommande ligne :
+                commande.getLignesCommande()) {
+
+            MedicamentEntity medicament = session.get(
+                    MedicamentEntity.class,
+                    ligne.medicament().getId()
+            );
+
+            if (medicament == null) {
+                throw new IllegalArgumentException(
+                        "Medicament introuvable : "
+                                + ligne.medicament().getId()
+                );
             }
 
-            ps.executeBatch();
+            LigneCommandeEntity ligneEntity =
+                    new LigneCommandeEntity(
+                            medicament,
+                            ligne.quantite(),
+                            BigDecimal.valueOf(ligne.prixAchat())
+                    );
+
+            entity.ajouterLigne(ligneEntity);
         }
     }
 
+    // ==========================
+    // RECHERCHER LE FOURNISSEUR
+    // ==========================
+
+    private FournisseurEntity rechercherFournisseur(
+            Session session,
+            Commande commande) {
+
+        FournisseurEntity fournisseur = session.get(
+                FournisseurEntity.class,
+                commande.getFournisseur().id()
+        );
+
+        if (fournisseur == null) {
+            throw new IllegalArgumentException(
+                    "Fournisseur introuvable : "
+                            + commande.getFournisseur().id()
+            );
+        }
+
+        return fournisseur;
+    }
+
+    // ==========================
     // 2. RECHERCHER PAR ID
+    // ==========================
 
     public Optional<Commande> rechercherParId(int id)
             throws SQLException {
 
-        return lireCommandes(id).stream().findFirst();
+        return executer(session -> {
+
+            CommandeEntity entity =
+                    session.get(CommandeEntity.class, id);
+
+            return Optional.ofNullable(entity)
+                    .map(CommandeEntity::versCommande);
+        });
     }
 
+    // ==========================
     // 3. MODIFIER UNE COMMANDE
+    // ==========================
 
     public boolean modifier(Commande commande)
             throws SQLException {
 
-        String sql = """
-                UPDATE commandes
-                SET fournisseur_id = ?,
-                    date_commande = ?,
-                    statut = ?
-                WHERE id = ?
-                """;
+        return executer(session -> {
 
-        try (Connection conn = ConnexionDB.getConnection()) {
+            CommandeEntity entity = session.get(
+                    CommandeEntity.class,
+                    commande.getId(),
+                    LockMode.PESSIMISTIC_WRITE
+            );
 
-            conn.setAutoCommit(false);
-
-            try {
-                int resultat;
-
-                try (PreparedStatement ps = conn.prepareStatement(sql)) {
-
-                    ps.setInt(1, commande.getFournisseur().id());
-                    ps.setObject(2, commande.getDateCommande());
-                    ps.setString(3, commande.getStatut().name());
-                    ps.setInt(4, commande.getId());
-
-                    resultat = ps.executeUpdate();
-                }
-
-                if (resultat == 0) {
-                    conn.rollback();
-                    return false;
-                }
-
-                String suppression = """
-                        DELETE FROM lignes_commande
-                        WHERE commande_id = ?
-                        """;
-
-                try (PreparedStatement ps =
-                             conn.prepareStatement(suppression)) {
-
-                    ps.setInt(1, commande.getId());
-                    ps.executeUpdate();
-                }
-
-                ajouterLignes(conn, commande);
-
-                conn.commit();
-
-                return true;
-
-            } catch (SQLException | RuntimeException e) {
-                conn.rollback();
-                throw e;
+            if (entity == null) {
+                return false;
             }
-        }
+
+            FournisseurEntity fournisseur =
+                    rechercherFournisseur(session, commande);
+
+            entity.setFournisseur(fournisseur);
+
+            entity.setDateCommande(
+                    commande.getDateCommande()
+            );
+
+            entity.setStatut(
+                    commande.getStatut()
+            );
+
+            // Suppression des anciennes lignes
+             entity.getLignesCommande().clear();
+
+            session.flush();
+
+            // Ajout des nouvelles lignes
+
+            ajouterLignes(session, entity, commande);
+
+            return true;
+        });
     }
 
-    // 4. SUPPRIMER UNE COMMANDE
+    // ==========================
+    // 4. SUPPRIMER
+    // ==========================
 
-    public boolean supprimer(int id) throws SQLException {
-
-        String sql = "DELETE FROM commandes WHERE id = ?";
-
-        try (Connection conn = ConnexionDB.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-
-            ps.setInt(1, id);
-
-            return ps.executeUpdate() > 0;
-        }
-    }
-
-    // 5. AFFICHER TOUTES LES COMMANDES
-
-    public List<Commande> afficherTous() throws SQLException {
-
-        return lireCommandes(null);
-    }
-
-    // LIRE LES COMMANDES ET LEURS LIGNES
-
-    private List<Commande> lireCommandes(Integer id)
+    public boolean supprimer(int id)
             throws SQLException {
 
-        String sql = """
-                SELECT c.id AS commande_id,
-                       c.date_commande,
-                       c.statut,
-                       f.id AS fournisseur_id,
-                       f.nom AS fournisseur_nom,
-                       f.telephone,
-                       f.email,
-                       f.adresse,
-                       lc.id AS ligne_id,
-                       lc.quantite,
-                       lc.prix_achat,
-                       m.*
-                FROM commandes c
-                JOIN fournisseurs f
-                    ON c.fournisseur_id = f.id
-                LEFT JOIN lignes_commande lc
-                    ON c.id = lc.commande_id
-                LEFT JOIN medicaments m
-                    ON lc.medicament_id = m.id
-                """;
+        return executer(session -> {
 
-        if (id != null) {
-            sql += " WHERE c.id = ?";
-        }
+            CommandeEntity entity = session.get(
+                    CommandeEntity.class,
+                    id,
+                    LockMode.PESSIMISTIC_WRITE
+            );
 
-        sql += " ORDER BY c.id, lc.id";
-
-        Map<Integer, Commande> commandes = new LinkedHashMap<>();
-
-        try (Connection conn = ConnexionDB.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-
-            if (id != null) {
-                ps.setInt(1, id);
+            if (entity == null) {
+                return false;
             }
 
-            try (ResultSet rs = ps.executeQuery()) {
+            session.remove(entity);
 
-                while (rs.next()) {
+            return true;
+        });
+    }
 
-                    int commandeId = rs.getInt("commande_id");
+    // ==========================
+    // 5. AFFICHER TOUTES
+    // ==========================
 
-                    Commande commande = commandes.get(commandeId);
+    public List<Commande> afficherTous()
+            throws SQLException {
 
-                    if (commande == null) {
+        return executer(session ->
+                session.createQuery(
+                        "FROM CommandeEntity c ORDER BY c.id",
+                        CommandeEntity.class
+                )
+                .list()
+                .stream()
+                .map(CommandeEntity::versCommande)
+                .toList()
+        );
+    }
 
-                        Fournisseur fournisseur = new Fournisseur(
-                                rs.getInt("fournisseur_id"),
-                                rs.getString("fournisseur_nom"),
-                                rs.getString("telephone"),
-                                rs.getString("email"),
-                                rs.getString("adresse")
-                        );
+    // ==========================
+    // 6. RECHERCHE HQL PAR STATUT
+    // ==========================
 
-                        commande = new Commande(
-                                commandeId,
-                                fournisseur,
-                                rs.getObject(
-                                        "date_commande",
-                                        LocalDate.class
-                                )
-                        );
+    public List<Commande> commandesParStatut(
+            StatutCommande statut)
+            throws SQLException {
 
-                        commande.setStatut(
-                                StatutCommande.valueOf(
-                                        rs.getString("statut")
-                                )
-                        );
+        return executer(session ->
+                session.createQuery(
+                        "FROM CommandeEntity c " +
+                        "WHERE c.statut = :statut " +
+                        "ORDER BY c.id",
+                        CommandeEntity.class
+                )
+                .setParameter("statut", statut)
+                .list()
+                .stream()
+                .map(CommandeEntity::versCommande)
+                .toList()
+        );
+    }
 
-                        commandes.put(commandeId, commande);
-                    }
+    // ==========================
+    // GESTION DES TRANSACTIONS
+    // ==========================
 
-                    if (rs.getObject("ligne_id") != null) {
+    private <T> T executer(Function<Session, T> action)
+            throws SQLException {
 
-                        Medicament medicament = new Medicament(
-                                rs.getInt("id"),
-                                rs.getString("nom"),
-                                rs.getDouble("prix"),
-                                rs.getString("code"),
-                                rs.getString("dosage"),
-                                FormeMedicament.valueOf(
-                                        rs.getString("forme")
-                                ),
-                                rs.getBoolean("ordonnance_obligatoire"),
-                                rs.getInt("stock"),
-                                rs.getObject(
-                                        "date_expiration",
-                                        LocalDate.class
-                                )
-                        );
+        try (Session session =
+                     HibernateUtil.getSessionFactory().openSession()) {
 
-                        LigneCommande ligne = new LigneCommande(
-                                medicament,
-                                rs.getInt("quantite"),
-                                rs.getDouble("prix_achat")
-                        );
+            Transaction transaction =
+                    session.beginTransaction();
 
-                        commande.ajouterLigne(ligne);
+            try {
+
+                T resultat = action.apply(session);
+
+                transaction.commit();
+
+                return resultat;
+
+            } catch (RuntimeException e) {
+
+                if (transaction.isActive()) {
+
+                    try {
+                        transaction.rollback();
+
+                    } catch (RuntimeException rollbackError) {
+                        e.addSuppressed(rollbackError);
                     }
                 }
-            }
-        }
 
-        return new ArrayList<>(commandes.values());
+                throw e;
+            }
+
+        } catch (RuntimeException e) {
+
+            throw new SQLException(
+                    "Erreur Hibernate : " + e.getMessage(), e
+            );
+        }
     }
 }

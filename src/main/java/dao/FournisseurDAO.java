@@ -1,126 +1,162 @@
-
 package dao;
 
-import database.ConnexionDB;
+import database.HibernateUtil;
+import entity.FournisseurEntity;
 import model.Fournisseur;
 
-import java.sql.*;
-import java.util.ArrayList;
+import org.hibernate.Session;
+import org.hibernate.Transaction;
+
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
+import java.util.Locale;
+import java.util.function.Function;
 
 public class FournisseurDAO {
 
-    // CREATE
-    public void ajouter(Fournisseur f) throws SQLException {
+    // 1. Ajouter
 
-        String sql = """
-                INSERT INTO fournisseurs
-                (id, nom, telephone, email, adresse)
-                VALUES (?, ?, ?, ?, ?)
-                """;
+    public void ajouter(Fournisseur fournisseur)
+            throws SQLException {
 
-        try (Connection conn = ConnexionDB.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
+        executer(session -> {
 
-            ps.setInt(1, f.id());
-            ps.setString(2, f.nom());
-            ps.setString(3, f.telephone());
-            ps.setString(4, f.email());
-            ps.setString(5, f.adresse());
+            session.persist(
+                    new FournisseurEntity(fournisseur)
+            );
 
-            ps.executeUpdate();
-        }
+            return null;
+        });
     }
 
-    // READ
+    // 2. Rechercher par ID
+
     public Optional<Fournisseur> rechercherParId(int id)
             throws SQLException {
 
-        String sql = "SELECT * FROM fournisseurs WHERE id = ?";
-
-        try (Connection conn = ConnexionDB.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-
-            ps.setInt(1, id);
-
-            try (ResultSet rs = ps.executeQuery()) {
-
-                if (rs.next()) {
-                    return Optional.of(convertirFournisseur(rs));
-                }
-            }
-        }
-
-        return Optional.empty();
+        return executer(session ->
+                Optional.ofNullable(
+                        session.get(FournisseurEntity.class, id)
+                ).map(FournisseurEntity::versFournisseur)
+        );
     }
 
-    // UPDATE
-    public boolean modifier(Fournisseur f) throws SQLException {
+    // 3. Modifier
 
-        String sql = """
-                UPDATE fournisseurs
-                SET nom = ?, telephone = ?,
-                    email = ?, adresse = ?
-                WHERE id = ?
-                """;
-
-        try (Connection conn = ConnexionDB.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-
-            ps.setString(1, f.nom());
-            ps.setString(2, f.telephone());
-            ps.setString(3, f.email());
-            ps.setString(4, f.adresse());
-            ps.setInt(5, f.id());
-
-            return ps.executeUpdate() > 0;
-        }
-    }
-
-    // DELETE
-    public boolean supprimer(int id) throws SQLException {
-
-        String sql = "DELETE FROM fournisseurs WHERE id = ?";
-
-        try (Connection conn = ConnexionDB.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-
-            ps.setInt(1, id);
-
-            return ps.executeUpdate() > 0;
-        }
-    }
-
-    // Afficher tous les fournisseurs
-    public List<Fournisseur> afficherTous() throws SQLException {
-
-        List<Fournisseur> fournisseurs = new ArrayList<>();
-
-        String sql = "SELECT * FROM fournisseurs ORDER BY id";
-
-        try (Connection conn = ConnexionDB.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql);
-             ResultSet rs = ps.executeQuery()) {
-
-            while (rs.next()) {
-                fournisseurs.add(convertirFournisseur(rs));
-            }
-        }
-
-        return fournisseurs;
-    }
-
-    // Transformer une ligne SQL en record Fournisseur
-    private Fournisseur convertirFournisseur(ResultSet rs)
+    public boolean modifier(Fournisseur fournisseur)
             throws SQLException {
 
-        return new Fournisseur(
-                rs.getInt("id"),
-                rs.getString("nom"),
-                rs.getString("telephone"),
-                rs.getString("email"),
-                rs.getString("adresse")
+        return executer(session -> {
+
+            FournisseurEntity existant = session.get(
+                    FournisseurEntity.class, fournisseur.id());
+
+            if (existant == null) {
+                return false;
+            }
+
+            session.merge(
+                    new FournisseurEntity(fournisseur)
+            );
+
+            return true;
+        });
+    }
+
+    // 4. Supprimer
+
+    public boolean supprimer(int id)
+            throws SQLException {
+
+        return executer(session -> {
+
+            FournisseurEntity fournisseur =
+                    session.get(FournisseurEntity.class, id);
+
+            if (fournisseur == null) {
+                return false;
+            }
+
+            session.remove(fournisseur);
+
+            return true;
+        });
+    }
+
+    // 5. Afficher tous avec HQL
+
+    public List<Fournisseur> afficherTous()
+            throws SQLException {
+
+        return executer(session ->
+                session.createQuery(
+                        "FROM FournisseurEntity f ORDER BY f.id",
+                        FournisseurEntity.class
+                )
+                .list()
+                .stream()
+                .map(FournisseurEntity::versFournisseur)
+                .toList()
         );
+    }
+
+    // 6. Rechercher par nom avec HQL
+
+    public List<Fournisseur> rechercherParNom(String nom)
+            throws SQLException {
+
+        return executer(session ->
+                session.createQuery(
+                        "FROM FournisseurEntity f WHERE LOWER(f.nom) LIKE :nom",
+                        FournisseurEntity.class
+                )
+                .setParameter(
+                        "nom",
+                        "%" + nom.toLowerCase(Locale.ROOT) + "%"
+                )
+                .list()
+                .stream()
+                .map(FournisseurEntity::versFournisseur)
+                .toList()
+        );
+    }
+
+    // Méthode générique de gestion des transactions
+
+    private <T> T executer(Function<Session, T> action)
+            throws SQLException {
+
+        try (Session session =
+                     HibernateUtil.getSessionFactory().openSession()) {
+
+            Transaction transaction = session.beginTransaction();
+
+            try {
+
+                T resultat = action.apply(session);
+
+                transaction.commit();
+
+                return resultat;
+
+            } catch (RuntimeException e) {
+
+                if (transaction.isActive()) {
+                    try {
+                        transaction.rollback();
+                    } catch (RuntimeException rollbackError) {
+                        e.addSuppressed(rollbackError);
+                    }
+                }
+
+                throw e;
+            }
+
+        } catch (RuntimeException e) {
+
+            throw new SQLException(
+                    "Erreur Hibernate : " + e.getMessage(), e);
+        }
     }
 }

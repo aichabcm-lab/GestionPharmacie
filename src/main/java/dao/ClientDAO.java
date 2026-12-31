@@ -1,126 +1,157 @@
-
 package dao;
 
-import database.ConnexionDB;
+import database.HibernateUtil;
+import entity.ClientEntity;
 import model.Client;
 
-import java.sql.*;
-import java.util.ArrayList;
+import org.hibernate.Session;
+import org.hibernate.Transaction;
+
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
+import java.util.Locale;
+import java.util.function.Function;
 
 public class ClientDAO {
 
-    // CREATE
-    public void ajouter(Client c) throws SQLException {
+    // 1. Ajouter
 
-        String sql = """
-                INSERT INTO clients
-                (id, nom, prenom, telephone, email)
-                VALUES (?, ?, ?, ?, ?)
-                """;
+    public void ajouter(Client client) throws SQLException {
 
-        try (Connection conn = ConnexionDB.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
+        executer(session -> {
 
-            ps.setInt(1, c.id());
-            ps.setString(2, c.nom());
-            ps.setString(3, c.prenom());
-            ps.setString(4, c.telephone());
-            ps.setString(5, c.email());
+            session.persist(new ClientEntity(client));
 
-            ps.executeUpdate();
-        }
+            return null;
+        });
     }
 
-    // READ
+    // 2. Rechercher par ID
+
     public Optional<Client> rechercherParId(int id)
             throws SQLException {
 
-        String sql = "SELECT * FROM clients WHERE id = ?";
-
-        try (Connection conn = ConnexionDB.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-
-            ps.setInt(1, id);
-
-            try (ResultSet rs = ps.executeQuery()) {
-
-                if (rs.next()) {
-                    return Optional.of(convertirClient(rs));
-                }
-            }
-        }
-
-        return Optional.empty();
+        return executer(session ->
+                Optional.ofNullable(
+                        session.get(ClientEntity.class, id)
+                ).map(ClientEntity::versClient)
+        );
     }
 
-    // UPDATE
-    public boolean modifier(Client c) throws SQLException {
+    // 3. Modifier
 
-        String sql = """
-                UPDATE clients
-                SET nom = ?, prenom = ?,
-                    telephone = ?, email = ?
-                WHERE id = ?
-                """;
-
-        try (Connection conn = ConnexionDB.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-
-            ps.setString(1, c.nom());
-            ps.setString(2, c.prenom());
-            ps.setString(3, c.telephone());
-            ps.setString(4, c.email());
-            ps.setInt(5, c.id());
-
-            return ps.executeUpdate() > 0;
-        }
-    }
-
-    // DELETE
-    public boolean supprimer(int id) throws SQLException {
-
-        String sql = "DELETE FROM clients WHERE id = ?";
-
-        try (Connection conn = ConnexionDB.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-
-            ps.setInt(1, id);
-
-            return ps.executeUpdate() > 0;
-        }
-    }
-
-    // Afficher tous les clients
-    public List<Client> afficherTous() throws SQLException {
-
-        List<Client> clients = new ArrayList<>();
-
-        String sql = "SELECT * FROM clients ORDER BY id";
-
-        try (Connection conn = ConnexionDB.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql);
-             ResultSet rs = ps.executeQuery()) {
-
-            while (rs.next()) {
-                clients.add(convertirClient(rs));
-            }
-        }
-
-        return clients;
-    }
-
-    // Convertir une ligne SQL en record Client
-    private Client convertirClient(ResultSet rs)
+    public boolean modifier(Client client)
             throws SQLException {
 
-        return new Client(
-                rs.getInt("id"),
-                rs.getString("nom"),
-                rs.getString("prenom"),
-                rs.getString("telephone"),
-                rs.getString("email")
+        return executer(session -> {
+
+            ClientEntity existant = session.get(
+                    ClientEntity.class, client.id());
+
+            if (existant == null) {
+                return false;
+            }
+
+            session.merge(new ClientEntity(client));
+
+            return true;
+        });
+    }
+
+    // 4. Supprimer
+
+    public boolean supprimer(int id)
+            throws SQLException {
+
+        return executer(session -> {
+
+            ClientEntity client =
+                    session.get(ClientEntity.class, id);
+
+            if (client == null) {
+                return false;
+            }
+
+            session.remove(client);
+
+            return true;
+        });
+    }
+
+    // 5. Afficher tous avec HQL
+
+    public List<Client> afficherTous()
+            throws SQLException {
+
+        return executer(session ->
+                session.createQuery(
+                        "FROM ClientEntity c ORDER BY c.id",
+                        ClientEntity.class
+                )
+                .list()
+                .stream()
+                .map(ClientEntity::versClient)
+                .toList()
         );
+    }
+
+    // 6. Rechercher par nom avec HQL
+
+    public List<Client> rechercherParNom(String nom)
+            throws SQLException {
+
+        return executer(session ->
+                session.createQuery(
+                        "FROM ClientEntity c WHERE LOWER(c.nom) LIKE :nom",
+                        ClientEntity.class
+                )
+                .setParameter(
+                        "nom",
+                        "%" + nom.toLowerCase(Locale.ROOT) + "%"
+                )
+                .list()
+                .stream()
+                .map(ClientEntity::versClient)
+                .toList()
+        );
+    }
+
+    // Méthode générique de gestion des transactions
+
+    private <T> T executer(Function<Session, T> action)
+            throws SQLException {
+
+        try (Session session =
+                     HibernateUtil.getSessionFactory().openSession()) {
+
+            Transaction transaction = session.beginTransaction();
+
+            try {
+
+                T resultat = action.apply(session);
+
+                transaction.commit();
+
+                return resultat;
+
+            } catch (RuntimeException e) {
+
+                if (transaction.isActive()) {
+                    try {
+                        transaction.rollback();
+                    } catch (RuntimeException rollbackError) {
+                        e.addSuppressed(rollbackError);
+                    }
+                }
+
+                throw e;
+            }
+
+        } catch (RuntimeException e) {
+
+            throw new SQLException(
+                    "Erreur Hibernate : " + e.getMessage(), e);
+        }
     }
 }

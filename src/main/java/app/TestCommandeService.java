@@ -12,11 +12,22 @@ import service.CommandeService;
 import service.FournisseurService;
 import service.MedicamentService;
 
+import database.HibernateUtil;
+
 import java.time.LocalDate;
 
 public class TestCommandeService {
 
     public static void main(String[] args) {
+
+        try {
+            tester();
+        } finally {
+            HibernateUtil.shutdown();
+        }
+    }
+
+    private static void tester() {
 
         CommandeService service = new CommandeService();
         FournisseurService fs = new FournisseurService();

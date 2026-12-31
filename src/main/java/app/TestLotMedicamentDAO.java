@@ -5,12 +5,22 @@ import model.LotMedicament;
 import model.Medicament;
 import service.MedicamentService;
 import enums.FormeMedicament;
+import database.HibernateUtil;
 
 import java.time.LocalDate;
 
 public class TestLotMedicamentDAO {
 
     public static void main(String[] args) throws Exception {
+
+        try {
+            tester();
+        } finally {
+            HibernateUtil.shutdown();
+        }
+    }
+
+    private static void tester() throws Exception {
 
         LotMedicamentDAO dao = new LotMedicamentDAO();
         MedicamentService ms = new MedicamentService();
@@ -68,12 +78,14 @@ public class TestLotMedicamentDAO {
 
         System.out.println(dao.modifier(lotModifie));
 
-        // STREAMS
+        // RECHERCHE HQL ET STREAMS
 
         System.out.println("===== LOTS DU MEDICAMENT =====");
 
         dao.lotsParMedicament(9007)
                 .forEach(System.out::println);
+
+        // LOTS EXPIRES
 
         System.out.println("===== LOTS EXPIRES =====");
 
@@ -88,6 +100,8 @@ public class TestLotMedicamentDAO {
         System.out.println(dao.supprimer(9008));
 
         System.out.println(dao.rechercherParId(9007));
+
+        // NETTOYAGE DES DONNEES DE TEST
 
         ms.supprimer(9007);
 

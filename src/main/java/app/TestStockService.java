@@ -6,12 +6,22 @@ import enums.FormeMedicament;
 import service.StockService;
 import service.MedicamentService;
 import exception.StockInsuffisantException;
+import database.HibernateUtil;
 
 import java.time.LocalDate;
 
 public class TestStockService {
 
     public static void main(String[] args) throws Exception {
+
+        try {
+            tester();
+        } finally {
+            HibernateUtil.shutdown();
+        }
+    }
+
+    private static void tester() throws Exception {
 
         StockService ss = new StockService();
         MedicamentService ms = new MedicamentService();
@@ -95,6 +105,7 @@ public class TestStockService {
         System.out.println("===== STOCK INSUFFISANT =====");
 
         try {
+
             ss.retirerQuantite(id, 50);
 
             throw new IllegalStateException(
@@ -118,12 +129,12 @@ public class TestStockService {
 
         System.out.println(ss.rechercherParId(id));
 
-        // Vérifier que le médicament existe toujours
+        // VERIFICATION DU MEDICAMENT
 
         System.out.println("Médicament conservé : "
                 + ms.rechercherParId(id).isPresent());
 
-        // Nettoyage du médicament de test
+        // NETTOYAGE DES DONNEES DE TEST
 
         ms.supprimer(id);
 

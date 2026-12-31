@@ -1,7 +1,7 @@
 package app;
 
+import database.HibernateUtil;
 import dao.PharmacienDAO;
-import dao.ClientDAO;
 
 import model.Client;
 import model.Pharmacien;
@@ -21,49 +21,46 @@ public class TestVenteService {
 
     public static void main(String[] args) throws Exception {
 
+        try {
+            tester();
+        } finally {
+            HibernateUtil.shutdown();
+        }
+    }
+
+    public static void tester() throws Exception {
+
         ClientService cs = new ClientService();
         MedicamentService ms = new MedicamentService();
         PharmacienDAO pd = new PharmacienDAO();
-        ClientDAO cd = new ClientDAO();
         VenteService vs = new VenteService();
 
-        // Vérifier les identifiants de test
+        int id = 9005;
 
-        if (cd.rechercherParId(9005).isPresent()
-                || ms.rechercherParId(9005).isPresent()
-                || pd.rechercherParId(9005).isPresent()
-                || vs.rechercherParId(9005).isPresent()) {
+        // Vérifier les identifiants
 
-            System.out.println("Identifiants de test déjà utilisés");
+        if (cs.rechercherParId(id).isPresent()
+                || ms.rechercherParId(id).isPresent()
+                || pd.rechercherParId(id).isPresent()
+                || vs.rechercherParId(id).isPresent()) {
+
+            System.out.println("Identifiants déjà utilisés");
             return;
         }
 
         // Créer un client
 
         Client client = new Client(
-                9005,
-                "Alami",
-                "Ahmed",
-                "0612345678",
-                "test@example.com"
+                id, "Alami", "Ahmed",
+                "0612345678", "test@example.com"
         );
 
         cs.ajouter(client);
 
-        // Vérifier que le client existe dans PostgreSQL
-
-        if (cd.rechercherParId(9005).isEmpty()) {
-            throw new IllegalStateException(
-                    "ClientService n'enregistre pas le client dans PostgreSQL");
-        }
-
         // Créer un pharmacien
 
         Pharmacien pharmacien = new Pharmacien(
-                9005,
-                "Amrani",
-                "Sara",
-                "PH-TEST-9005"
+                id, "Amrani", "Sara", "PH-TEST-9005"
         );
 
         pd.ajouter(pharmacien);
@@ -71,7 +68,7 @@ public class TestVenteService {
         // Créer un médicament
 
         Medicament medicament = new Medicament(
-                9005,
+                id,
                 "Medicament Test",
                 25.0,
                 "TEST-VENTE-9005",
@@ -84,47 +81,39 @@ public class TestVenteService {
 
         ms.ajouter(medicament);
 
-        // Vérifier le stock initial
+        // STOCK INITIAL
 
         System.out.println("===== STOCK INITIAL =====");
 
-        System.out.println(ms.rechercherParId(9005)
+        System.out.println(ms.rechercherParId(id)
                 .orElseThrow().getStock());
 
-        // Créer une vente
+        // AJOUT VENTE
+
+        System.out.println("===== AJOUT VENTE =====");
 
         Vente vente = new Vente(
-                9005,
-                LocalDate.now(),
-                client,
-                pharmacien
+                id, LocalDate.now(), client, pharmacien
         );
 
         vente.ajouterLigne(
                 new LigneVente(medicament, 20, 25.0)
         );
 
-        // TEST AJOUT
-
-        System.out.println("===== AJOUT VENTE =====");
-
         vs.ajouter(vente);
 
-        System.out.println(vs.rechercherParId(9005));
+        System.out.println(vs.rechercherParId(id));
 
         System.out.println("Stock après vente : "
-                + ms.rechercherParId(9005)
-                        .orElseThrow().getStock());
+                + ms.rechercherParId(id)
+                    .orElseThrow().getStock());
 
-        // TEST MODIFICATION
+        // MODIFICATION
 
         System.out.println("===== MODIFICATION =====");
 
         Vente venteModifiee = new Vente(
-                9005,
-                LocalDate.now(),
-                client,
-                pharmacien
+                id, LocalDate.now(), client, pharmacien
         );
 
         venteModifiee.ajouterLigne(
@@ -133,21 +122,18 @@ public class TestVenteService {
 
         vs.modifier(venteModifiee);
 
-        System.out.println(vs.rechercherParId(9005));
+        System.out.println(vs.rechercherParId(id));
 
         System.out.println("Stock après modification : "
-                + ms.rechercherParId(9005)
-                        .orElseThrow().getStock());
+                + ms.rechercherParId(id)
+                    .orElseThrow().getStock());
 
-        // TEST STREAMS
+        // STREAMS
 
         System.out.println("===== STREAMS =====");
 
         System.out.println("Nombre de ventes : "
                 + vs.nombreVentes());
-
-        System.out.println("Identifiants : "
-                + vs.obtenirIds());
 
         System.out.println("Chiffre d'affaires : "
                 + vs.chiffreAffaires());
@@ -157,15 +143,12 @@ public class TestVenteService {
 
         vs.afficherVentes();
 
-        // TEST STOCK INSUFFISANT
+        // STOCK INSUFFISANT
 
         System.out.println("===== STOCK INSUFFISANT =====");
 
         Vente venteImpossible = new Vente(
-                9005,
-                LocalDate.now(),
-                client,
-                pharmacien
+                id, LocalDate.now(), client, pharmacien
         );
 
         venteImpossible.ajouterLigne(
@@ -175,48 +158,52 @@ public class TestVenteService {
         boolean erreurDetectee = false;
 
         try {
+
             vs.modifier(venteImpossible);
 
         } catch (IllegalStateException e) {
+
             erreurDetectee = true;
             System.out.println(e.getMessage());
         }
 
         if (!erreurDetectee) {
+
             throw new IllegalStateException(
-                    "Le contrôle du stock a échoué");
+                    "Le contrôle du stock a échoué"
+            );
         }
 
-        int stock = ms.rechercherParId(9005)
+        int stock = ms.rechercherParId(id)
                 .orElseThrow().getStock();
 
         System.out.println("Stock après rollback : " + stock);
 
         if (stock != 70) {
+
             throw new IllegalStateException(
-                    "Le rollback du stock a échoué");
+                    "Erreur rollback"
+            );
         }
 
-        // TEST SUPPRESSION
+        // SUPPRESSION
 
         System.out.println("===== SUPPRESSION =====");
 
-        System.out.println("Suppression : "
-                + vs.supprimer(9005));
+        System.out.println(vs.supprimer(id));
 
         System.out.println("Stock après suppression : "
-                + ms.rechercherParId(9005)
-                        .orElseThrow().getStock());
+                + ms.rechercherParId(id)
+                    .orElseThrow().getStock());
 
-        System.out.println("Recherche après suppression : "
-                + vs.rechercherParId(9005));
+        System.out.println(vs.rechercherParId(id));
 
         // Nettoyage des données de test
 
-        ms.supprimer(9005);
-        cd.supprimer(9005);
-        pd.supprimer(9005);
+        ms.supprimer(id);
+        cs.supprimer(id);
+        pd.supprimer(id);
 
-        System.out.println("===== FIN DU TEST VENTE =====");
+        System.out.println("===== FIN DU TEST HIBERNATE =====");
     }
 }

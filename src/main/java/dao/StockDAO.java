@@ -1,200 +1,198 @@
 package dao;
 
-import database.ConnexionDB;
+import database.HibernateUtil;
+import entity.StockEntity;
+import entity.MedicamentEntity;
 import model.Stock;
-import model.Medicament;
-import enums.FormeMedicament;
 
-import java.sql.*;
-import java.time.LocalDate;
-import java.util.ArrayList;
+import org.hibernate.Session;
+import org.hibernate.Transaction;
+
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Function;
 
 public class StockDAO {
 
-    // 1. Ajouter une configuration de stock
+    // Gestion des transactions Hibernate
 
-    public void ajouter(Stock stock) throws SQLException {
+    private <T> T executer(Function<Session, T> action)
+            throws SQLException {
 
-        String sql = """
-                INSERT INTO stocks
-                (medicament_id, seuil_alerte)
-                VALUES (?, ?)
-                """;
+        try (Session session =
+                     HibernateUtil.getSessionFactory().openSession()) {
 
-        try (Connection conn = ConnexionDB.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
+            Transaction transaction = session.beginTransaction();
 
-            ps.setInt(1, stock.getMedicament().getId());
-            ps.setInt(2, stock.getSeuilAlerte());
+            try {
+                T resultat = action.apply(session);
+                transaction.commit();
+                return resultat;
 
-            ps.executeUpdate();
+            } catch (RuntimeException e) {
+
+                if (transaction.isActive()) {
+                    transaction.rollback();
+                }
+
+                throw e;
+            }
+
+        } catch (RuntimeException e) {
+
+            throw new SQLException(
+                    "Erreur Hibernate : " + e.getMessage(), e);
         }
     }
 
-    // 2. Rechercher un stock
+    // AJOUT
+
+    public void ajouter(Stock stock) throws SQLException {
+
+        executer(session -> {
+
+            MedicamentEntity medicament = session.get(
+                    MedicamentEntity.class,
+                    stock.getMedicament().getId()
+            );
+
+            if (medicament == null) {
+                throw new IllegalArgumentException(
+                        "Medicament introuvable");
+            }
+
+            if (stock.getSeuilAlerte() < 0) {
+                throw new IllegalArgumentException(
+                        "Seuil invalide");
+            }
+
+            StockEntity entity = new StockEntity(
+                    medicament,
+                    stock.getSeuilAlerte()
+            );
+
+            session.persist(entity);
+
+            return null;
+        });
+    }
+
+    // RECHERCHE
 
     public Optional<Stock> rechercherParId(int id)
             throws SQLException {
 
-        String sql = """
-                SELECT m.*, s.seuil_alerte
-                FROM stocks s
-                JOIN medicaments m ON s.medicament_id = m.id
-                WHERE m.id = ?
-                """;
+        return executer(session ->
+                Optional.ofNullable(
+                        session.get(StockEntity.class, id))
+                        .map(StockEntity::versStock)
+        );
+    }
 
-        try (Connection conn = ConnexionDB.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
+    // MODIFICATION
 
-            ps.setInt(1, id);
+    public boolean modifier(Stock stock)
+            throws SQLException {
 
-            try (ResultSet rs = ps.executeQuery()) {
+        return executer(session -> {
 
-                if (rs.next()) {
-                    return Optional.of(convertir(rs));
-                }
+            StockEntity entity = session.get(
+                    StockEntity.class,
+                    stock.getMedicament().getId()
+            );
+
+            if (entity == null) {
+                return false;
             }
-        }
 
-        return Optional.empty();
-    }
-
-    // 3. Modifier le seuil d'alerte
-
-    public boolean modifier(Stock stock) throws SQLException {
-
-        String sql = """
-                UPDATE stocks
-                SET seuil_alerte = ?
-                WHERE medicament_id = ?
-                """;
-
-        try (Connection conn = ConnexionDB.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-
-            ps.setInt(1, stock.getSeuilAlerte());
-            ps.setInt(2, stock.getMedicament().getId());
-
-            return ps.executeUpdate() > 0;
-        }
-    }
-
-    // 4. Supprimer une configuration de stock
-
-    public boolean supprimer(int id) throws SQLException {
-
-        String sql = """
-                DELETE FROM stocks
-                WHERE medicament_id = ?
-                """;
-
-        try (Connection conn = ConnexionDB.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-
-            ps.setInt(1, id);
-
-            return ps.executeUpdate() > 0;
-        }
-    }
-
-    // 5. Afficher tous les stocks
-
-    public List<Stock> afficherTous() throws SQLException {
-
-        List<Stock> stocks = new ArrayList<>();
-
-        String sql = """
-                SELECT m.*, s.seuil_alerte
-                FROM stocks s
-                JOIN medicaments m ON s.medicament_id = m.id
-                ORDER BY m.id
-                """;
-
-        try (Connection conn = ConnexionDB.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql);
-             ResultSet rs = ps.executeQuery()) {
-
-            while (rs.next()) {
-                stocks.add(convertir(rs));
+            if (stock.getSeuilAlerte() < 0) {
+                throw new IllegalArgumentException(
+                        "Seuil invalide");
             }
-        }
 
-        return stocks;
+            entity.setSeuilAlerte(stock.getSeuilAlerte());
+
+            return true;
+        });
     }
 
-    // 6. Augmenter la quantité
+    // SUPPRESSION
+
+    public boolean supprimer(int id)
+            throws SQLException {
+
+        return executer(session -> {
+
+            StockEntity entity =
+                    session.get(StockEntity.class, id);
+
+            if (entity == null) {
+                return false;
+            }
+
+            session.remove(entity);
+
+            return true;
+        });
+    }
+
+    // AFFICHAGE AVEC HQL
+
+    public List<Stock> afficherTous()
+            throws SQLException {
+
+        return executer(session -> session.createQuery(
+                        "FROM StockEntity s ORDER BY s.medicamentId",
+                        StockEntity.class
+                )
+                .list()
+                .stream()
+                .map(StockEntity::versStock)
+                .toList()
+        );
+    }
+
+    // ENTREE DE STOCK
 
     public boolean ajouterQuantite(int id, int quantite)
             throws SQLException {
 
         if (quantite <= 0) {
-            throw new IllegalArgumentException("Quantité invalide");
+            throw new IllegalArgumentException(
+                    "Quantite invalide");
         }
 
-        String sql = """
-                UPDATE medicaments
-                SET stock = stock + ?
-                WHERE id = ?
-                """;
-
-        try (Connection conn = ConnexionDB.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-
-            ps.setInt(1, quantite);
-            ps.setInt(2, id);
-
-            return ps.executeUpdate() > 0;
-        }
+        return executer(session -> session.createQuery(
+                        "UPDATE MedicamentEntity m " +
+                        "SET m.stock = m.stock + :quantite " +
+                        "WHERE m.id = :id"
+                )
+                .setParameter("quantite", quantite)
+                .setParameter("id", id)
+                .executeUpdate() > 0
+        );
     }
 
-    // 7. Diminuer la quantité
+    // SORTIE DE STOCK
 
     public boolean retirerQuantite(int id, int quantite)
             throws SQLException {
 
         if (quantite <= 0) {
-            throw new IllegalArgumentException("Quantité invalide");
+            throw new IllegalArgumentException(
+                    "Quantite invalide");
         }
 
-        String sql = """
-                UPDATE medicaments
-                SET stock = stock - ?
-                WHERE id = ? AND stock >= ?
-                """;
-
-        try (Connection conn = ConnexionDB.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-
-            ps.setInt(1, quantite);
-            ps.setInt(2, id);
-            ps.setInt(3, quantite);
-
-            return ps.executeUpdate() > 0;
-        }
-    }
-
-    // Convertir une ligne SQL en objet Stock
-
-    private Stock convertir(ResultSet rs) throws SQLException {
-
-        Medicament medicament = new Medicament(
-                rs.getInt("id"),
-                rs.getString("nom"),
-                rs.getDouble("prix"),
-                rs.getString("code"),
-                rs.getString("dosage"),
-                FormeMedicament.valueOf(rs.getString("forme")),
-                rs.getBoolean("ordonnance_obligatoire"),
-                rs.getInt("stock"),
-                rs.getObject("date_expiration", LocalDate.class)
-        );
-
-        return new Stock(
-                medicament,
-                rs.getInt("stock"),
-                rs.getInt("seuil_alerte")
+        return executer(session -> session.createQuery(
+                        "UPDATE MedicamentEntity m " +
+                        "SET m.stock = m.stock - :quantite " +
+                        "WHERE m.id = :id " +
+                        "AND m.stock >= :quantite"
+                )
+                .setParameter("quantite", quantite)
+                .setParameter("id", id)
+                .executeUpdate() > 0
         );
     }
 }

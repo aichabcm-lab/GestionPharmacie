@@ -1,10 +1,13 @@
 package app;
 
+import database.HibernateUtil;
+
 import dao.PharmacienDAO;
 import dao.LotMedicamentDAO;
 
 import model.*;
 import service.*;
+
 import enums.FormeMedicament;
 import enums.StatutCommande;
 
@@ -33,7 +36,29 @@ public class Main {
     private static final PharmacienDAO pd = new PharmacienDAO();
     private static final LotMedicamentDAO ld = new LotMedicamentDAO();
 
+    // =========================================
+    // PROGRAMME PRINCIPAL AVEC HIBERNATE
+    // =========================================
+
     public static void main(String[] args) {
+
+        HibernateUtil.getSessionFactory();
+
+        try {
+
+            afficherMenu();
+
+        } finally {
+
+            HibernateUtil.shutdown();
+        }
+    }
+
+    // =========================================
+    // MENU PRINCIPAL
+    // =========================================
+
+    private static void afficherMenu() {
 
         while (true) {
 
@@ -93,11 +118,14 @@ public class Main {
                             "PHARMACIENS",
                             pd::ajouter,
                             pd::rechercherParId,
+
                             p -> {
-                                if (!pd.modifier(p))
+                                if (!pd.modifier(p)) {
                                     throw new IllegalArgumentException(
                                             "Pharmacien introuvable");
+                                }
                             },
+
                             pd::supprimer,
                             pd::afficherTous,
                             Main::creerPharmacien
@@ -137,11 +165,14 @@ public class Main {
                             "LOTS",
                             ld::ajouter,
                             ld::rechercherParId,
+
                             l -> {
-                                if (!ld.modifier(l))
+                                if (!ld.modifier(l)) {
                                     throw new IllegalArgumentException(
                                             "Lot introuvable");
+                                }
                             },
+
                             ld::supprimer,
                             ld::afficherTous,
                             Main::creerLot
@@ -156,6 +187,7 @@ public class Main {
                     case 12 -> exporterMedicaments();
 
                     case 0 -> {
+
                         System.out.println("Au revoir !");
                         return;
                     }
@@ -165,6 +197,7 @@ public class Main {
                 }
 
             } catch (Exception e) {
+
                 System.out.println("Erreur : " + e.getMessage());
             }
         }
@@ -176,21 +209,25 @@ public class Main {
 
     @FunctionalInterface
     interface Action<T> {
+
         void executer(T objet) throws Exception;
     }
 
     @FunctionalInterface
     interface Operation<T, R> {
+
         R executer(T valeur) throws Exception;
     }
 
     @FunctionalInterface
     interface Lecture<T> {
+
         List<T> executer() throws Exception;
     }
 
     @FunctionalInterface
     interface Fabrique<T> {
+
         T creer(int id, boolean modification) throws Exception;
     }
 
@@ -210,6 +247,7 @@ public class Main {
         while (true) {
 
             System.out.println("\n===== " + titre + " =====");
+
             System.out.println("1. Ajouter");
             System.out.println("2. Rechercher");
             System.out.println("3. Modifier");
@@ -221,42 +259,64 @@ public class Main {
 
                 switch (lireInt("Votre choix : ")) {
 
+                    // AJOUTER
+
                     case 1 -> {
+
                         int id = lireInt("ID : ");
 
                         if (rechercher.executer(id).isPresent()) {
+
                             System.out.println("ID déjà utilisé");
+
                         } else {
+
                             ajouter.executer(
                                     fabrique.creer(id, false)
                             );
+
                             System.out.println("Ajout réussi");
                         }
                     }
 
+                    // RECHERCHER
+
                     case 2 -> {
+
                         int id = lireInt("ID : ");
 
                         rechercher.executer(id).ifPresentOrElse(
+
                                 System.out::println,
+
                                 () -> System.out.println("Introuvable")
                         );
                     }
 
+                    // MODIFIER
+
                     case 3 -> {
+
                         int id = lireInt("ID à modifier : ");
 
                         if (rechercher.executer(id).isEmpty()) {
+
                             System.out.println("Introuvable");
+
                         } else {
+
                             modifier.executer(
                                     fabrique.creer(id, true)
                             );
+
                             System.out.println("Modification réussie");
                         }
                     }
 
+                    // SUPPRIMER
+
                     case 4 -> {
+
                         int id = lireInt("ID à supprimer : ");
 
                         String confirmation =
@@ -265,12 +325,17 @@ public class Main {
                         if (confirmation.equalsIgnoreCase("oui")) {
 
                             System.out.println(
+
                                     supprimer.executer(id)
+
                                             ? "Suppression réussie"
+
                                             : "Introuvable"
                             );
                         }
                     }
+
+                    // AFFICHER TOUS
 
                     case 5 -> {
 
@@ -283,15 +348,20 @@ public class Main {
                         );
                     }
 
+                    // RETOUR
+
                     case 0 -> {
+
                         return;
                     }
 
                     default ->
+
                         System.out.println("Choix invalide");
                 }
 
             } catch (Exception e) {
+
                 System.out.println("Erreur : " + e.getMessage());
             }
         }
@@ -305,27 +375,41 @@ public class Main {
             int id, boolean modification) {
 
         String nom = lire("Nom : ");
+
         double prix = lireDouble("Prix : ");
+
         String code = lire("Code : ");
+
         String dosage = lire("Dosage : ");
 
-        FormeMedicament forme = lireEnum(
-                FormeMedicament.class);
+        FormeMedicament forme =
+                lireEnum(FormeMedicament.class);
 
         boolean ordonnance = lire(
-                "Ordonnance obligatoire (oui/non) : ")
-                .equalsIgnoreCase("oui");
+                "Ordonnance obligatoire (oui/non) : "
+        ).equalsIgnoreCase("oui");
 
         int stock = modification
-                ? ms.rechercherParId(id).orElseThrow().getStock()
+
+                ? ms.rechercherParId(id)
+                    .orElseThrow().getStock()
+
                 : lireInt("Stock initial : ");
 
         LocalDate expiration = lireDate(
-                "Date expiration (AAAA-MM-JJ) : ");
+                "Date expiration (AAAA-MM-JJ) : "
+        );
 
         return new Medicament(
-                id, nom, prix, code, dosage,
-                forme, ordonnance, stock, expiration
+                id,
+                nom,
+                prix,
+                code,
+                dosage,
+                forme,
+                ordonnance,
+                stock,
+                expiration
         );
     }
 
@@ -384,9 +468,10 @@ public class Main {
             int id, boolean modification) {
 
         Fournisseur fournisseur = fs.rechercherParId(
-                lireInt("ID fournisseur : "))
-                .orElseThrow(() -> new IllegalArgumentException(
-                        "Fournisseur introuvable"));
+                lireInt("ID fournisseur : ")
+        ).orElseThrow(() -> new IllegalArgumentException(
+                "Fournisseur introuvable"
+        ));
 
         Commande commande = new Commande(
                 id,
@@ -394,7 +479,9 @@ public class Main {
                 LocalDate.now()
         );
 
-        commande.setStatut(lireEnum(StatutCommande.class));
+        commande.setStatut(
+                lireEnum(StatutCommande.class)
+        );
 
         int nombre = lirePositif("Nombre de lignes : ");
 
@@ -407,7 +494,11 @@ public class Main {
             double prix = lireDouble("Prix d'achat : ");
 
             commande.ajouterLigne(
-                    new LigneCommande(m, quantite, prix)
+                    new LigneCommande(
+                            m,
+                            quantite,
+                            prix
+                    )
             );
         }
 
@@ -422,14 +513,16 @@ public class Main {
             int id, boolean modification) throws Exception {
 
         Client client = cs.rechercherParId(
-                lireInt("ID client : "))
-                .orElseThrow(() -> new IllegalArgumentException(
-                        "Client introuvable"));
+                lireInt("ID client : ")
+        ).orElseThrow(() -> new IllegalArgumentException(
+                "Client introuvable"
+        ));
 
         Pharmacien pharmacien = pd.rechercherParId(
-                lireInt("ID pharmacien : "))
-                .orElseThrow(() -> new IllegalArgumentException(
-                        "Pharmacien introuvable"));
+                lireInt("ID pharmacien : ")
+        ).orElseThrow(() -> new IllegalArgumentException(
+                "Pharmacien introuvable"
+        ));
 
         Vente vente = new Vente(
                 id,
@@ -464,7 +557,7 @@ public class Main {
     }
 
     // =========================================
-    // CREATION STOCK
+    // CONFIGURATION STOCK
     // =========================================
 
     private static Stock creerStock(
@@ -472,11 +565,16 @@ public class Main {
 
         Medicament m = ms.rechercherParId(id)
                 .orElseThrow(() -> new IllegalArgumentException(
-                        "Médicament introuvable"));
+                        "Médicament introuvable"
+                ));
 
         int seuil = lireInt("Seuil d'alerte : ");
 
-        return new Stock(m, m.getStock(), seuil);
+        return new Stock(
+                m,
+                m.getStock(),
+                seuil
+        );
     }
 
     // =========================================
@@ -508,6 +606,7 @@ public class Main {
         int choix = lireInt("Votre choix : ");
 
         if (choix != 1 && choix != 2) {
+
             System.out.println("Choix invalide");
             return;
         }
@@ -517,30 +616,48 @@ public class Main {
         int quantite = lirePositif("Quantité : ");
 
         if (choix == 1) {
+
             ss.ajouterQuantite(m.getId(), quantite);
+
         } else {
+
             ss.retirerQuantite(m.getId(), quantite);
         }
 
-        System.out.println("Stock actuel : "
-                + ms.rechercherParId(m.getId())
-                        .orElseThrow().getStock());
+        System.out.println(
+                "Stock actuel : "
+                        + ms.rechercherParId(m.getId())
+                            .orElseThrow()
+                            .getStock()
+        );
     }
 
     // =========================================
-    // ALERTES
+    // GESTION DES ALERTES
     // =========================================
 
     private static void afficherAlertes() throws Exception {
 
+        // Stocks faibles
+
         System.out.println("===== STOCKS FAIBLES =====");
-        ss.alertesStock().forEach(System.out::println);
+
+        ss.alertesStock()
+                .forEach(System.out::println);
+
+        // Ruptures de stock
 
         System.out.println("===== RUPTURES DE STOCK =====");
-        ss.rupturesStock().forEach(System.out::println);
+
+        ss.rupturesStock()
+                .forEach(System.out::println);
+
+        // Lots expirés
 
         System.out.println("===== LOTS EXPIRES =====");
-        ld.lotsExpires().forEach(System.out::println);
+
+        ld.lotsExpires()
+                .forEach(System.out::println);
     }
 
     // =========================================
@@ -552,10 +669,13 @@ public class Main {
         FichierRepository<Medicament> repository =
                 new FichierRepository<>("medicaments.txt");
 
-        repository.sauvegarder(ms.afficherTous());
+        repository.sauvegarder(
+                ms.afficherTous()
+        );
 
         System.out.println(
-                "Export réussi : data/medicaments.txt");
+                "Export réussi : data/medicaments.txt"
+        );
     }
 
     // =========================================
@@ -565,31 +685,47 @@ public class Main {
     private static Medicament rechercherMedicament() {
 
         return ms.rechercherParId(
-                lireInt("ID médicament : "))
-                .orElseThrow(() -> new IllegalArgumentException(
-                        "Médicament introuvable"));
+                lireInt("ID médicament : ")
+        ).orElseThrow(() -> new IllegalArgumentException(
+                "Médicament introuvable"
+        ));
     }
 
+    // Lecture d'une chaîne
+
     private static String lire(String message) {
+
         System.out.print(message);
+
         return scanner.nextLine().trim();
     }
 
+    // Lecture d'un entier
+
     private static int lireInt(String message) {
-        return Integer.parseInt(lire(message));
+
+        return Integer.parseInt(
+                lire(message)
+        );
     }
+
+    // Lecture d'une quantité positive
 
     private static int lirePositif(String message) {
 
         int valeur = lireInt(message);
 
         if (valeur <= 0) {
+
             throw new IllegalArgumentException(
-                    "La valeur doit être positive");
+                    "La valeur doit être positive"
+            );
         }
 
         return valeur;
     }
+
+    // Lecture d'un nombre décimal
 
     private static double lireDouble(String message) {
 
@@ -598,14 +734,23 @@ public class Main {
         );
     }
 
+    // Lecture d'une date
+
     private static LocalDate lireDate(String message) {
-        return LocalDate.parse(lire(message));
+
+        return LocalDate.parse(
+                lire(message)
+        );
     }
 
-    private static <E extends Enum<E>> E lireEnum(Class<E> type) {
+    // Lecture d'un ENUM
+
+    private static <E extends Enum<E>> E lireEnum(
+            Class<E> type) {
 
         System.out.println(
-                Arrays.toString(type.getEnumConstants()));
+                Arrays.toString(type.getEnumConstants())
+        );
 
         return Enum.valueOf(
                 type,

@@ -1,176 +1,182 @@
-
 package dao;
 
-import database.ConnexionDB;
+import database.HibernateUtil;
+import entity.MedicamentEntity;
 import model.Medicament;
-import enums.FormeMedicament;
 
-import java.sql.*;
-import java.time.LocalDate;
-import java.util.ArrayList;
+import org.hibernate.Session;
+import org.hibernate.Transaction;
+
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
+import java.util.Locale;
+import java.util.function.Function;
 
 public class MedicamentDAO {
 
-    // ==========================
-    // 1. CREATE : Ajouter
-    // ==========================
+    // 1. Ajouter
 
-    public void ajouter(Medicament m) throws SQLException {
+    public void ajouter(Medicament medicament)
+            throws SQLException {
 
-        String sql = """
-                INSERT INTO medicaments
-                (id, nom, prix, code, dosage, forme,
-                ordonnance_obligatoire, stock, date_expiration)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """;
+        executer(session -> {
 
-        try (Connection conn = ConnexionDB.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
+            session.persist(
+                    new MedicamentEntity(medicament)
+            );
 
-            ps.setInt(1, m.getId());
-            ps.setString(2, m.getNom());
-            ps.setDouble(3, m.getPrix());
-            ps.setString(4, m.getCode());
-            ps.setString(5, m.getDosage());
-            ps.setString(6, m.getForme().name());
-            ps.setBoolean(7, m.isOrdonnanceObligatoire());
-            ps.setInt(8, m.getStock());
-            ps.setObject(9, m.getDateExpiration(), Types.DATE);
-
-            ps.executeUpdate();
-
-            System.out.println("Medicament ajoute avec succes !");
-        }
+            return null;
+        });
     }
 
-    // ==========================
-    // 2. READ : Rechercher par ID
-    // ==========================
+    // 2. Rechercher par ID
 
     public Optional<Medicament> rechercherParId(int id)
             throws SQLException {
 
-        String sql = "SELECT * FROM medicaments WHERE id = ?";
-
-        try (Connection conn = ConnexionDB.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-
-            ps.setInt(1, id);
-
-            try (ResultSet rs = ps.executeQuery()) {
-
-                if (rs.next()) {
-                    return Optional.of(convertirMedicament(rs));
-                }
-            }
-        }
-
-        return Optional.empty();
+        return executer(session ->
+                Optional.ofNullable(
+                        session.get(MedicamentEntity.class, id)
+                ).map(MedicamentEntity::versMedicament)
+        );
     }
 
-    // ==========================
-    // 3. UPDATE : Modifier
-    // ==========================
+    // 3. Modifier
 
-    public boolean modifier(Medicament m)
+    public boolean modifier(Medicament medicament)
             throws SQLException {
 
-        String sql = """
-                UPDATE medicaments
-                SET nom = ?, prix = ?, code = ?,
-                    dosage = ?, forme = ?,
-                    ordonnance_obligatoire = ?,
-                    stock = ?, date_expiration = ?
-                WHERE id = ?
-                """;
+        return executer(session -> {
 
-        try (Connection conn = ConnexionDB.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
+            MedicamentEntity existant = session.get(
+                    MedicamentEntity.class,
+                    medicament.getId()
+            );
 
-            ps.setString(1, m.getNom());
-            ps.setDouble(2, m.getPrix());
-            ps.setString(3, m.getCode());
-            ps.setString(4, m.getDosage());
-            ps.setString(5, m.getForme().name());
-            ps.setBoolean(6, m.isOrdonnanceObligatoire());
-            ps.setInt(7, m.getStock());
-            ps.setObject(8, m.getDateExpiration(), Types.DATE);
-            ps.setInt(9, m.getId());
+            if (existant == null) {
+                return false;
+            }
 
-            return ps.executeUpdate() > 0;
-        }
+            session.merge(
+                    new MedicamentEntity(medicament)
+            );
+
+            return true;
+        });
     }
 
-    // ==========================
-    // 4. DELETE : Supprimer
-    // ==========================
+    // 4. Supprimer
 
     public boolean supprimer(int id)
             throws SQLException {
 
-        String sql = "DELETE FROM medicaments WHERE id = ?";
+        return executer(session -> {
 
-        try (Connection conn = ConnexionDB.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
+            MedicamentEntity medicament =
+                    session.get(MedicamentEntity.class, id);
 
-            ps.setInt(1, id);
+            if (medicament == null) {
+                return false;
+            }
 
-            return ps.executeUpdate() > 0;
-        }
+            session.remove(medicament);
+
+            return true;
+        });
     }
 
-    // ==========================
-    // 5. Afficher tous
-    // ==========================
+    // 5. Afficher tous avec HQL
 
     public List<Medicament> afficherTous()
             throws SQLException {
 
-        List<Medicament> medicaments = new ArrayList<>();
-
-        String sql = "SELECT * FROM medicaments ORDER BY id";
-
-        try (Connection conn = ConnexionDB.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql);
-             ResultSet rs = ps.executeQuery()) {
-
-            while (rs.next()) {
-
-                medicaments.add(convertirMedicament(rs));
-            }
-        }
-
-        return medicaments;
+        return executer(session ->
+                session.createQuery(
+                        "FROM MedicamentEntity m ORDER BY m.id",
+                        MedicamentEntity.class
+                )
+                .list()
+                .stream()
+                .map(MedicamentEntity::versMedicament)
+                .toList()
+        );
     }
 
-    // ==========================
-    // Transformer une ligne SQL
-    // en objet Medicament
-    // ==========================
+    // 6. Rechercher par nom avec HQL
 
-    private Medicament convertirMedicament(ResultSet rs)
+    public List<Medicament> rechercherParNom(String nom)
             throws SQLException {
 
-        return new Medicament(
-                rs.getInt("id"),
-                rs.getString("nom"),
-                rs.getDouble("prix"),
-                rs.getString("code"),
-                rs.getString("dosage"),
-
-                FormeMedicament.valueOf(
-                        rs.getString("forme")
-                ),
-
-                rs.getBoolean("ordonnance_obligatoire"),
-                rs.getInt("stock"),
-
-                rs.getObject(
-                        "date_expiration",
-                        LocalDate.class
+        return executer(session ->
+                session.createQuery(
+                        "FROM MedicamentEntity m WHERE LOWER(m.nom) LIKE :nom",
+                        MedicamentEntity.class
                 )
+                .setParameter(
+                        "nom",
+                        "%" + nom.toLowerCase(Locale.ROOT) + "%"
+                )
+                .list()
+                .stream()
+                .map(MedicamentEntity::versMedicament)
+                .toList()
         );
+    }
+
+    // 7. Rechercher les médicaments en stock faible
+
+    public List<Medicament> stockFaible(int seuil)
+            throws SQLException {
+
+        return executer(session ->
+                session.createQuery(
+                        "FROM MedicamentEntity m WHERE m.stock < :seuil",
+                        MedicamentEntity.class
+                )
+                .setParameter("seuil", seuil)
+                .list()
+                .stream()
+                .map(MedicamentEntity::versMedicament)
+                .toList()
+        );
+    }
+
+    // Méthode générique de gestion des transactions
+
+    private <T> T executer(Function<Session, T> action)
+            throws SQLException {
+
+        try (Session session =
+                     HibernateUtil.getSessionFactory().openSession()) {
+
+            Transaction transaction = session.beginTransaction();
+
+            try {
+
+                T resultat = action.apply(session);
+
+                transaction.commit();
+
+                return resultat;
+
+            } catch (RuntimeException e) {
+
+                if (transaction.isActive()) {
+                    try {
+                        transaction.rollback();
+                    } catch (RuntimeException rollbackError) {
+                        e.addSuppressed(rollbackError);
+                    }
+                }
+
+                throw e;
+            }
+
+        } catch (RuntimeException e) {
+
+            throw new SQLException(
+                    "Erreur Hibernate : " + e.getMessage(), e);
+        }
     }
 }

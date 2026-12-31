@@ -1,86 +1,114 @@
-
 package app;
 
 import dao.MedicamentDAO;
+import database.HibernateUtil;
 import model.Medicament;
 import enums.FormeMedicament;
 
 import java.time.LocalDate;
-import java.sql.SQLException;
 
 public class TestMedicamentDAO {
 
-    public static void main(String[] args) throws SQLException {
+    public static void main(String[] args) throws Exception {
 
         MedicamentDAO dao = new MedicamentDAO();
 
-        // Medicament reserve au test
-        Medicament m = new Medicament(
-                9001,
-                "Medicament Test",
-                25.0,
-                "TEST-JDBC-9001",
-                "500mg",
-                FormeMedicament.COMPRIME,
-                false,
-                100,
-                LocalDate.of(2028, 12, 31)
-        );
+        int id = 9001;
+        boolean ajoute = false;
 
-        // Eviter de modifier une donnee existante
-        if (dao.rechercherParId(9001).isPresent()) {
-            System.out.println("Identifiant de test deja utilise.");
-            return;
+        try {
+
+            if (dao.rechercherParId(id).isPresent()) {
+                System.out.println("Identifiant déjà utilisé");
+                return;
+            }
+
+            // AJOUT
+
+            System.out.println("===== AJOUT =====");
+
+            Medicament m = new Medicament(
+                    id,
+                    "Medicament Test",
+                    25.0,
+                    "TEST-HIB-9001",
+                    "500mg",
+                    FormeMedicament.COMPRIME,
+                    false,
+                    100,
+                    LocalDate.of(2028, 12, 31)
+            );
+
+            dao.ajouter(m);
+            ajoute = true;
+
+            // RECHERCHE
+
+            System.out.println("===== RECHERCHE =====");
+
+            System.out.println(dao.rechercherParId(id));
+
+            // MODIFICATION
+
+            System.out.println("===== MODIFICATION =====");
+
+            Medicament modifie = new Medicament(
+                    id,
+                    "Medicament Test",
+                    35.0,
+                    "TEST-HIB-9001",
+                    "500mg",
+                    FormeMedicament.COMPRIME,
+                    false,
+                    80,
+                    LocalDate.of(2028, 12, 31)
+            );
+
+            System.out.println(dao.modifier(modifie));
+
+            System.out.println(dao.rechercherParId(id));
+
+            // AFFICHAGE
+
+            System.out.println("===== AFFICHAGE =====");
+
+            dao.afficherTous().forEach(System.out::println);
+
+            // REQUETE HQL
+
+            System.out.println("===== RECHERCHE HQL =====");
+
+            dao.rechercherParNom("Test")
+                    .forEach(System.out::println);
+
+            // STOCK FAIBLE
+
+            System.out.println("===== STOCK FAIBLE =====");
+
+            dao.stockFaible(90)
+                    .forEach(System.out::println);
+
+            // SUPPRESSION
+
+            System.out.println("===== SUPPRESSION =====");
+
+            System.out.println(dao.supprimer(id));
+
+            System.out.println(dao.rechercherParId(id));
+
+            ajoute = false;
+
+            System.out.println("===== FIN DU TEST HIBERNATE =====");
+
+        } finally {
+
+            try {
+                if (ajoute) {
+                    dao.supprimer(id);
+                }
+            } finally {
+                HibernateUtil.shutdown();
+            }
         }
-
-        // ==========================
-        // 1. CREATE
-        // ==========================
-
-        System.out.println("===== AJOUT =====");
-
-        dao.ajouter(m);
-
-        // ==========================
-        // 2. READ
-        // ==========================
-
-        System.out.println("===== RECHERCHE =====");
-
-        System.out.println(dao.rechercherParId(9001));
-
-        // ==========================
-        // 3. UPDATE
-        // ==========================
-
-        System.out.println("===== MODIFICATION =====");
-
-        m.setPrix(35.0);
-        m.setStock(80);
-
-        System.out.println("Modification : " + dao.modifier(m));
-
-        System.out.println(dao.rechercherParId(9001));
-
-        // ==========================
-        // 4. AFFICHER TOUS
-        // ==========================
-
-        System.out.println("===== LISTE DES MEDICAMENTS =====");
-
-        dao.afficherTous().forEach(System.out::println);
-
-        // ==========================
-        // 5. DELETE
-        // ==========================
-
-        System.out.println("===== SUPPRESSION =====");
-
-        System.out.println("Suppression : " + dao.supprimer(9001));
-
-        System.out.println("Recherche apres suppression : "
-                + dao.rechercherParId(9001));
-
-        System.out.println("===== FIN DU TEST JDBC =====");
     }
 }

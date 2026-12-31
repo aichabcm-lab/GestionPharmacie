@@ -2,6 +2,7 @@ package app;
 
 import concurrence.TacheVenteJDBC;
 import dao.PharmacienDAO;
+import database.HibernateUtil;
 
 import model.Client;
 import model.Pharmacien;
@@ -20,6 +21,15 @@ import java.time.LocalDate;
 public class TestConcurrenceJDBC {
 
     public static void main(String[] args) throws Exception {
+
+        try {
+            tester();
+        } finally {
+            HibernateUtil.shutdown();
+        }
+    }
+
+    private static void tester() throws Exception {
 
         MedicamentService ms = new MedicamentService();
         ClientService cs = new ClientService();
@@ -103,7 +113,7 @@ public class TestConcurrenceJDBC {
         System.out.println("===== STOCK INITIAL =====");
         System.out.println("Stock : 10");
 
-        // Création des threads
+        // CREATION DES THREADS
 
         Thread t1 = new Thread(
                 new TacheVenteJDBC(v1),
@@ -136,12 +146,16 @@ public class TestConcurrenceJDBC {
 
         System.out.println("Stock restant : " + stockFinal);
 
+        // Compter les ventes réussies
+
         long ventesReussies = vs.afficherTous().stream()
                 .filter(v -> v.getId() == 9012
                         || v.getId() == 9013)
                 .count();
 
         System.out.println("Ventes réussies : " + ventesReussies);
+
+        // Vérification du résultat
 
         if (stockFinal == 3 && ventesReussies == 1) {
 
@@ -153,7 +167,7 @@ public class TestConcurrenceJDBC {
                     "Erreur de gestion de concurrence");
         }
 
-        // Nettoyage des données de test
+        // NETTOYAGE DES DONNEES DE TEST
 
         vs.supprimer(9012);
         vs.supprimer(9013);

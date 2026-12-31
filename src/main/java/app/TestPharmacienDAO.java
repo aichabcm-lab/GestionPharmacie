@@ -1,76 +1,87 @@
 package app;
 
 import dao.PharmacienDAO;
+import database.HibernateUtil;
 import model.Pharmacien;
-
-import java.sql.SQLException;
 
 public class TestPharmacienDAO {
 
-    public static void main(String[] args) throws SQLException {
+    public static void main(String[] args) throws Exception {
 
         PharmacienDAO dao = new PharmacienDAO();
 
-        // Vérifier si l'identifiant de test est disponible
+        int id = 9004;
+        boolean ajoute = false;
 
-        if (dao.rechercherParId(9004).isPresent()) {
-            System.out.println("Identifiant déjà utilisé");
-            return;
+        try {
+
+            if (dao.rechercherParId(id).isPresent()) {
+                System.out.println("Identifiant déjà utilisé");
+                return;
+            }
+
+            // AJOUT
+
+            System.out.println("===== AJOUT =====");
+
+            Pharmacien p = new Pharmacien(
+                    id, "Alami", "Sara", "PH-TEST-9004"
+            );
+
+            dao.ajouter(p);
+            ajoute = true;
+
+            // RECHERCHE
+
+            System.out.println("===== RECHERCHE =====");
+
+            System.out.println(dao.rechercherParId(id));
+
+            // MODIFICATION
+
+            System.out.println("===== MODIFICATION =====");
+
+            p.setPrenom("Salma");
+
+            System.out.println(dao.modifier(p));
+
+            System.out.println(dao.rechercherParId(id));
+
+            // AFFICHAGE
+
+            System.out.println("===== AFFICHAGE =====");
+
+            dao.afficherTous().forEach(System.out::println);
+
+            // RECHERCHE HQL
+
+            System.out.println("===== RECHERCHE HQL =====");
+
+            dao.rechercherParNom("Alami")
+                    .forEach(System.out::println);
+
+            // SUPPRESSION
+
+            System.out.println("===== SUPPRESSION =====");
+
+            System.out.println(dao.supprimer(id));
+
+            System.out.println("Recherche après suppression : "
+                    + dao.rechercherParId(id));
+
+            ajoute = false;
+
+            System.out.println("===== FIN DU TEST HIBERNATE =====");
+
+        } finally {
+
+            try {
+                if (ajoute) {
+                    dao.supprimer(id);
+                }
+            } finally {
+                HibernateUtil.shutdown();
+            }
         }
-
-        // 1. AJOUT
-
-        System.out.println("===== AJOUT =====");
-
-        Pharmacien p = new Pharmacien(
-                9004,
-                "Alami",
-                "Sara",
-                "PH-TEST-9004"
-        );
-
-        dao.ajouter(p);
-
-        System.out.println("Pharmacien ajouté avec succès");
-
-        // 2. RECHERCHE
-
-        System.out.println("===== RECHERCHE =====");
-
-        System.out.println(dao.rechercherParId(9004));
-
-        // 3. MODIFICATION
-
-        System.out.println("===== MODIFICATION =====");
-
-        Pharmacien pModifie = new Pharmacien(
-                9004,
-                "Alami",
-                "Salma",
-                "PH-TEST-9004"
-        );
-
-        System.out.println("Modification : "
-                + dao.modifier(pModifie));
-
-        System.out.println(dao.rechercherParId(9004));
-
-        // 4. AFFICHAGE
-
-        System.out.println("===== AFFICHAGE =====");
-
-        dao.afficherTous().forEach(System.out::println);
-
-        // 5. SUPPRESSION
-
-        System.out.println("===== SUPPRESSION =====");
-
-        System.out.println("Suppression : "
-                + dao.supprimer(9004));
-
-        System.out.println("Recherche après suppression : "
-                + dao.rechercherParId(9004));
-
-        System.out.println("===== FIN DU TEST =====");
     }
 }

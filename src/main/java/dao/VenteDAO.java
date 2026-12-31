@@ -1,389 +1,350 @@
 package dao;
 
-import database.ConnexionDB;
+import database.HibernateUtil;
+
+import entity.VenteEntity;
+import entity.LigneVenteEntity;
+import entity.ClientEntity;
+import entity.MedicamentEntity;
+
 import model.Vente;
 import model.LigneVente;
-import model.Client;
 import model.Pharmacien;
-import model.Medicament;
-import enums.FormeMedicament;
 
-import java.sql.*;
-import java.time.LocalDate;
-import java.util.ArrayList;
+import org.hibernate.Session;
+import org.hibernate.Transaction;
+import org.hibernate.LockMode;
+
+import java.sql.SQLException;
+import java.math.BigDecimal;
 import java.util.List;
-import java.util.Map;
-import java.util.LinkedHashMap;
 import java.util.Optional;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.function.Function;
 
 public class VenteDAO {
 
-    // 1. AJOUTER UNE VENTE
+    // 1. Ajouter
 
     public void ajouter(Vente vente) throws SQLException {
 
-        String sql = """
-                INSERT INTO ventes
-                (id, date_vente, client_id, pharmacien_id)
-                VALUES (?, ?, ?, ?)
-                """;
+        executer(session -> {
 
-        try (Connection conn = ConnexionDB.getConnection()) {
+            ClientEntity client =
+                    trouverClient(session, vente);
 
-            conn.setAutoCommit(false);
+            Pharmacien pharmacien =
+                    trouverPharmacien(session, vente);
 
-            try {
-                try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            VenteEntity entity = new VenteEntity(
+                    vente, client, pharmacien
+            );
 
-                    ps.setInt(1, vente.getId());
-                    ps.setObject(2, vente.getDateVente());
-                    ps.setInt(3, vente.getClient().id());
-                    ps.setInt(4, vente.getPharmacien().getId());
+            Map<Integer, Integer> mouvements =
+                    new TreeMap<>();
 
-                    ps.executeUpdate();
-                }
+            calculerSorties(vente, mouvements);
 
-                ajouterLignes(conn, vente);
+            ajusterStock(session, mouvements);
 
-                conn.commit();
+            ajouterLignes(session, entity, vente);
 
-            } catch (SQLException | RuntimeException e) {
-                conn.rollback();
-                throw e;
-            }
-        }
+            session.persist(entity);
+
+            return null;
+        });
     }
 
-    // AJOUTER LES LIGNES ET DIMINUER LE STOCK
-
-    private void ajouterLignes(Connection conn, Vente vente)
-            throws SQLException {
-
-        if (vente.getLignesVente().isEmpty()) {
-            throw new SQLException("La vente est vide");
-        }
-
-        String sql = """
-                INSERT INTO lignes_vente
-                (vente_id, medicament_id, quantite, prix_unitaire)
-                VALUES (?, ?, ?, ?)
-                """;
-
-        String sqlStock = """
-                UPDATE medicaments
-                SET stock = stock - ?
-                WHERE id = ? AND stock >= ?
-                """;
-
-        try (PreparedStatement ps = conn.prepareStatement(sql);
-             PreparedStatement psStock =
-                     conn.prepareStatement(sqlStock)) {
-
-            for (LigneVente ligne : vente.getLignesVente()) {
-
-                int id = ligne.medicament().getId();
-                int quantite = ligne.quantite();
-
-                if (quantite <= 0) {
-                    throw new SQLException("Quantité invalide");
-                }
-
-                // Diminuer le stock
-
-                psStock.setInt(1, quantite);
-                psStock.setInt(2, id);
-                psStock.setInt(3, quantite);
-
-                if (psStock.executeUpdate() == 0) {
-                    throw new SQLException(
-                            "Stock insuffisant ou médicament introuvable : "
-                                    + id);
-                }
-
-                // Enregistrer la ligne de vente
-
-                ps.setInt(1, vente.getId());
-                ps.setInt(2, id);
-                ps.setInt(3, quantite);
-                ps.setDouble(4, ligne.prixUnitaire());
-
-                ps.executeUpdate();
-            }
-        }
-    }
-
-    // 2. RECHERCHER UNE VENTE
+    // 2. Rechercher par ID
 
     public Optional<Vente> rechercherParId(int id)
             throws SQLException {
 
-        return lireVentes(id).stream().findFirst();
+        return executer(session ->
+                Optional.ofNullable(
+                        session.get(VenteEntity.class, id)
+                ).map(VenteEntity::versVente)
+        );
     }
 
-    // 3. MODIFIER UNE VENTE
+    // 3. Modifier
 
-    public boolean modifier(Vente vente) throws SQLException {
-
-        String sql = """
-                UPDATE ventes
-                SET date_vente = ?,
-                    client_id = ?,
-                    pharmacien_id = ?
-                WHERE id = ?
-                """;
-
-        try (Connection conn = ConnexionDB.getConnection()) {
-
-            conn.setAutoCommit(false);
-
-            try {
-                int resultat;
-
-                try (PreparedStatement ps = conn.prepareStatement(sql)) {
-
-                    ps.setObject(1, vente.getDateVente());
-                    ps.setInt(2, vente.getClient().id());
-                    ps.setInt(3, vente.getPharmacien().getId());
-                    ps.setInt(4, vente.getId());
-
-                    resultat = ps.executeUpdate();
-                }
-
-                if (resultat == 0) {
-                    conn.rollback();
-                    return false;
-                }
-
-                // Restaurer les anciennes quantités
-
-                restaurerStock(conn, vente.getId());
-
-                // Supprimer les anciennes lignes
-
-                String suppression = """
-                        DELETE FROM lignes_vente
-                        WHERE vente_id = ?
-                        """;
-
-                try (PreparedStatement ps =
-                             conn.prepareStatement(suppression)) {
-
-                    ps.setInt(1, vente.getId());
-                    ps.executeUpdate();
-                }
-
-                // Ajouter les nouvelles lignes
-
-                ajouterLignes(conn, vente);
-
-                conn.commit();
-
-                return true;
-
-            } catch (SQLException | RuntimeException e) {
-                conn.rollback();
-                throw e;
-            }
-        }
-    }
-
-    // RESTAURER LE STOCK
-
-    private void restaurerStock(Connection conn, int venteId)
+    public boolean modifier(Vente vente)
             throws SQLException {
 
-        String sql = """
-                UPDATE medicaments m
-                SET stock = m.stock + l.quantite_totale
-                FROM (
-                    SELECT medicament_id,
-                           SUM(quantite) AS quantite_totale
-                    FROM lignes_vente
-                    WHERE vente_id = ?
-                    GROUP BY medicament_id
-                ) l
-                WHERE m.id = l.medicament_id
-                """;
+        return executer(session -> {
 
-        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            VenteEntity entity = session.get(
+                    VenteEntity.class,
+                    vente.getId(),
+                    LockMode.PESSIMISTIC_WRITE
+            );
 
-            ps.setInt(1, venteId);
-            ps.executeUpdate();
+            if (entity == null) {
+                return false;
+            }
+
+            ClientEntity client =
+                    trouverClient(session, vente);
+
+            Pharmacien pharmacien =
+                    trouverPharmacien(session, vente);
+
+            Map<Integer, Integer> mouvements =
+                    new TreeMap<>();
+
+            calculerRetours(entity, mouvements);
+            calculerSorties(vente, mouvements);
+
+            ajusterStock(session, mouvements);
+
+            entity.setClient(client);
+            entity.setPharmacien(pharmacien);
+            entity.setDateVente(vente.getDateVente());
+
+            entity.getLignesVente().clear();
+
+            ajouterLignes(session, entity, vente);
+
+            return true;
+        });
+    }
+
+    // 4. Supprimer
+
+    public boolean supprimer(int id)
+            throws SQLException {
+
+        return executer(session -> {
+
+            VenteEntity vente = session.get(
+                    VenteEntity.class,
+                    id,
+                    LockMode.PESSIMISTIC_WRITE
+            );
+
+            if (vente == null) {
+                return false;
+            }
+
+            Map<Integer, Integer> mouvements =
+                    new TreeMap<>();
+
+            calculerRetours(vente, mouvements);
+
+            ajusterStock(session, mouvements);
+
+            session.remove(vente);
+
+            return true;
+        });
+    }
+
+    // 5. Afficher toutes les ventes avec HQL
+
+    public List<Vente> afficherTous()
+            throws SQLException {
+
+        return executer(session ->
+                session.createQuery(
+                        "FROM VenteEntity v ORDER BY v.id",
+                        VenteEntity.class
+                )
+                .list()
+                .stream()
+                .map(VenteEntity::versVente)
+                .toList()
+        );
+    }
+
+    // Calculer les sorties de stock
+
+    private void calculerSorties(
+            Vente vente,
+            Map<Integer, Integer> mouvements) {
+
+        if (vente.getLignesVente().isEmpty()) {
+            throw new IllegalArgumentException(
+                    "La vente est vide"
+            );
+        }
+
+        for (LigneVente ligne : vente.getLignesVente()) {
+
+            if (ligne.quantite() <= 0) {
+                throw new IllegalArgumentException(
+                        "Quantité invalide"
+                );
+            }
+
+            mouvements.merge(
+                    ligne.medicament().getId(),
+                    -ligne.quantite(),
+                    Math::addExact
+            );
         }
     }
 
-    // 4. SUPPRIMER UNE VENTE
+    // Calculer les retours en stock
 
-    public boolean supprimer(int id) throws SQLException {
+    private void calculerRetours(
+            VenteEntity vente,
+            Map<Integer, Integer> mouvements) {
 
-        try (Connection conn = ConnexionDB.getConnection()) {
+        for (LigneVenteEntity ligne :
+                vente.getLignesVente()) {
 
-            conn.setAutoCommit(false);
+            mouvements.merge(
+                    ligne.getMedicament().getId(),
+                    ligne.getQuantite(),
+                    Math::addExact
+            );
+        }
+    }
+
+    // Mise à jour atomique du stock avec HQL
+
+    private void ajusterStock(
+            Session session,
+            Map<Integer, Integer> mouvements) {
+
+        for (Map.Entry<Integer, Integer> mouvement :
+                mouvements.entrySet()) {
+
+            int id = mouvement.getKey();
+            int delta = mouvement.getValue();
+
+            if (delta == 0) {
+                continue;
+            }
+
+            int resultat = session.createQuery(
+                    "UPDATE MedicamentEntity m " +
+                    "SET m.stock = m.stock + :delta " +
+                    "WHERE m.id = :id " +
+                    "AND m.stock + :delta >= 0"
+            )
+            .setParameter("delta", delta)
+            .setParameter("id", id)
+            .executeUpdate();
+
+            if (resultat == 0) {
+
+                throw new IllegalStateException(
+                        "Stock insuffisant ou médicament introuvable : "
+                                + id
+                );
+            }
+        }
+    }
+
+    // Rechercher le client
+
+    private ClientEntity trouverClient(
+            Session session, Vente vente) {
+
+        ClientEntity client = session.get(
+                ClientEntity.class,
+                vente.getClient().id()
+        );
+
+        if (client == null) {
+            throw new IllegalArgumentException(
+                    "Client introuvable"
+            );
+        }
+
+        return client;
+    }
+
+    // Rechercher le pharmacien
+
+    private Pharmacien trouverPharmacien(
+            Session session, Vente vente) {
+
+        Pharmacien pharmacien = session.get(
+                Pharmacien.class,
+                vente.getPharmacien().getId()
+        );
+
+        if (pharmacien == null) {
+            throw new IllegalArgumentException(
+                    "Pharmacien introuvable"
+            );
+        }
+
+        return pharmacien;
+    }
+
+    // Ajouter les lignes de vente
+
+    private void ajouterLignes(
+            Session session,
+            VenteEntity entity,
+            Vente vente) {
+
+        for (LigneVente ligne : vente.getLignesVente()) {
+
+            MedicamentEntity medicament = session.get(
+                    MedicamentEntity.class,
+                    ligne.medicament().getId()
+            );
+
+            if (medicament == null) {
+                throw new IllegalArgumentException(
+                        "Médicament introuvable"
+                );
+            }
+
+            LigneVenteEntity ligneEntity =
+                    new LigneVenteEntity(
+                            medicament,
+                            ligne.quantite(),
+                            BigDecimal.valueOf(
+                                    ligne.prixUnitaire())
+                    );
+
+            entity.ajouterLigne(ligneEntity);
+        }
+    }
+
+    // Gestion générique des transactions
+
+    private <T> T executer(Function<Session, T> action)
+            throws SQLException {
+
+        try (Session session =
+                     HibernateUtil.getSessionFactory().openSession()) {
+
+            Transaction transaction =
+                    session.beginTransaction();
 
             try {
 
-                // Verrouiller la vente pendant la transaction
+                T resultat = action.apply(session);
 
-                String verification = """
-                        SELECT id FROM ventes
-                        WHERE id = ? FOR UPDATE
-                        """;
+                transaction.commit();
 
-                try (PreparedStatement ps =
-                             conn.prepareStatement(verification)) {
+                return resultat;
 
-                    ps.setInt(1, id);
+            } catch (RuntimeException e) {
 
-                    try (ResultSet rs = ps.executeQuery()) {
-
-                        if (!rs.next()) {
-                            conn.rollback();
-                            return false;
-                        }
+                if (transaction.isActive()) {
+                    try {
+                        transaction.rollback();
+                    } catch (RuntimeException rollbackError) {
+                        e.addSuppressed(rollbackError);
                     }
                 }
 
-                // Remettre les médicaments en stock
-
-                restaurerStock(conn, id);
-
-                String sql = "DELETE FROM ventes WHERE id = ?";
-
-                try (PreparedStatement ps =
-                             conn.prepareStatement(sql)) {
-
-                    ps.setInt(1, id);
-                    ps.executeUpdate();
-                }
-
-                conn.commit();
-
-                return true;
-
-            } catch (SQLException | RuntimeException e) {
-                conn.rollback();
                 throw e;
             }
+
+        } catch (RuntimeException e) {
+
+            throw new SQLException(
+                    "Erreur Hibernate : " + e.getMessage(), e);
         }
-    }
-
-    // 5. AFFICHER TOUTES LES VENTES
-
-    public List<Vente> afficherTous() throws SQLException {
-
-        return lireVentes(null);
-    }
-
-    // LIRE LES VENTES ET LEURS LIGNES
-
-    private List<Vente> lireVentes(Integer id)
-            throws SQLException {
-
-        String sql = """
-                SELECT v.id AS vente_id,
-                       v.date_vente,
-                       c.id AS client_id,
-                       c.nom AS client_nom,
-                       c.prenom AS client_prenom,
-                       c.telephone,
-                       c.email,
-                       p.id AS pharmacien_id,
-                       p.nom AS pharmacien_nom,
-                       p.prenom AS pharmacien_prenom,
-                       p.matricule,
-                       lv.id AS ligne_id,
-                       lv.quantite,
-                       lv.prix_unitaire,
-                       m.*
-                FROM ventes v
-                JOIN clients c ON v.client_id = c.id
-                JOIN pharmaciens p ON v.pharmacien_id = p.id
-                LEFT JOIN lignes_vente lv ON v.id = lv.vente_id
-                LEFT JOIN medicaments m ON lv.medicament_id = m.id
-                """;
-
-        if (id != null) {
-            sql += " WHERE v.id = ?";
-        }
-
-        sql += " ORDER BY v.id, lv.id";
-
-        Map<Integer, Vente> ventes = new LinkedHashMap<>();
-
-        try (Connection conn = ConnexionDB.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-
-            if (id != null) {
-                ps.setInt(1, id);
-            }
-
-            try (ResultSet rs = ps.executeQuery()) {
-
-                while (rs.next()) {
-
-                    int venteId = rs.getInt("vente_id");
-
-                    Vente vente = ventes.get(venteId);
-
-                    if (vente == null) {
-
-                        Client client = new Client(
-                                rs.getInt("client_id"),
-                                rs.getString("client_nom"),
-                                rs.getString("client_prenom"),
-                                rs.getString("telephone"),
-                                rs.getString("email")
-                        );
-
-                        Pharmacien pharmacien = new Pharmacien(
-                                rs.getInt("pharmacien_id"),
-                                rs.getString("pharmacien_nom"),
-                                rs.getString("pharmacien_prenom"),
-                                rs.getString("matricule")
-                        );
-
-                        vente = new Vente(
-                                venteId,
-                                rs.getObject(
-                                        "date_vente",
-                                        LocalDate.class),
-                                client,
-                                pharmacien
-                        );
-
-                        ventes.put(venteId, vente);
-                    }
-
-                    if (rs.getObject("ligne_id") != null) {
-
-                        Medicament medicament = new Medicament(
-                                rs.getInt("id"),
-                                rs.getString("nom"),
-                                rs.getDouble("prix"),
-                                rs.getString("code"),
-                                rs.getString("dosage"),
-                                FormeMedicament.valueOf(
-                                        rs.getString("forme")),
-                                rs.getBoolean(
-                                        "ordonnance_obligatoire"),
-                                rs.getInt("stock"),
-                                rs.getObject(
-                                        "date_expiration",
-                                        LocalDate.class)
-                        );
-
-                        LigneVente ligne = new LigneVente(
-                                medicament,
-                                rs.getInt("quantite"),
-                                rs.getDouble("prix_unitaire")
-                        );
-
-                        vente.ajouterLigne(ligne);
-                    }
-                }
-            }
-        }
-
-        return new ArrayList<>(ventes.values());
     }
 }
